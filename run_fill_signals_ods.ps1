@@ -557,6 +557,57 @@ function Write-PythonOutputLine {
         return
     }
 
+    if ($Text -like 'CHANNEL_COUNT:*') {
+        try {
+            $Item = ($Text -replace '^CHANNEL_COUNT:\s*', '') | ConvertFrom-Json
+            $Color = if ($Item.count -eq 0) { 'Green' } elseif ($Item.category -eq 'unconfirmed') { 'Yellow' } else { 'Red' }
+            Write-Host ("{0} (XLSX): {1}" -f $Item.label, $Item.count) -ForegroundColor $Color
+        }
+        catch {
+            Write-Host $Text -ForegroundColor Yellow
+        }
+        return
+    }
+
+    if ($Text -like 'CHANNEL_ISSUE:*') {
+        try {
+            $Item = ($Text -replace '^CHANNEL_ISSUE:\s*', '') | ConvertFrom-Json
+            $Color = if ($Item.category -eq 'unconfirmed') { 'Yellow' } else { 'Red' }
+            if ($null -eq $Item.display_file) {
+                # Совместимость с предыдущим Python-кандидатом.
+                Write-Host ("  - " + $Item.message) -ForegroundColor $Color
+            }
+            else {
+                Write-Host "  - " -NoNewline
+                Write-Host $Item.display_file -ForegroundColor Magenta -NoNewline
+                Write-Host ": " -NoNewline
+                Write-Host $Item.display_module -ForegroundColor Yellow -NoNewline
+                Write-Host ", канал " -NoNewline
+                Write-Host $Item.display_channel -ForegroundColor Cyan -NoNewline
+                Write-Host ", " -NoNewline
+                Write-Host $Item.module_type -ForegroundColor Cyan -NoNewline
+                Write-Host ", строка XLSX: " -NoNewline
+                Write-Host $Item.row -ForegroundColor Red -NoNewline
+                Write-Host ", " -NoNewline
+                Write-Host $Item.label -ForegroundColor $Color
+            }
+        }
+        catch {
+            Write-Host $Text -ForegroundColor Yellow
+        }
+        return
+    }
+
+    if ($Text.StartsWith('Резервная копия:')) {
+        Write-Host $Text -ForegroundColor Cyan
+        return
+    }
+
+    if ($Text -eq 'Список замечаний по каналам XLSX:') {
+        Write-Host $Text -ForegroundColor Yellow
+        return
+    }
+
     if ($Text -eq 'Список дубликатов:') {
         Write-Host $Text -ForegroundColor Magenta
         return
