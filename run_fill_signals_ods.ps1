@@ -1,7 +1,10 @@
 ﻿#requires -Version 5.1
 [CmdletBinding()]
 param(
-    [switch]$NoPause
+    [switch]$NoPause,
+    [switch]$DryRun,
+    [switch]$OverwriteMatched,
+    [switch]$LegacySignals
 )
 
 # Настройка кодировки для корректного русского текста в Windows PowerShell 5.1.
@@ -598,6 +601,43 @@ function Write-PythonOutputLine {
         return
     }
 
+    if ($Text -like 'IO_STRUCTURE:*') {
+        try {
+            $Item = ($Text -replace '^IO_STRUCTURE:\s*', '') | ConvertFrom-Json
+            Write-Host ("STRUCTURE_PASS: Шкафы {0}, Корзины {1}, Модули {2}/{3} позиций" -f $Item.structure_cabinets,$Item.structure_racks,$Item.physical_modules_total,$Item.structure_slots) -ForegroundColor Green
+            Write-Host ("Структура: Сигналы {0}; Сети {1}" -f $Item.structure_signals,$Item.structure_networks) -ForegroundColor Cyan
+        }
+        catch { Write-Host $Text -ForegroundColor Yellow }
+        return
+    }
+    if ($Text -like 'IO_PREVIEW:*') {
+        try {
+            $Item = ($Text -replace '^IO_PREVIEW:\s*', '') | ConvertFrom-Json
+            Write-Host ("Сигналы: совпало {0}, к изменению {1}" -f $Item.rows_filled,$Item.rows_changed) -ForegroundColor Cyan
+            Write-Host ("Сети: совпало {0}, к изменению {1}, без однозначной ТБ {2}, конфликтов RS {3}, RS без порта {4}, исключено RS {5}" -f $Item.net_rows_matched,$Item.net_rows_changed,$Item.net_ports_without_tb,$Item.rs_conflicts,$Item.rs_input_keys_without_port,$Item.rs_invalid_keys) -ForegroundColor Cyan
+            $Color = if ($Item.hold) { 'Red' } else { 'Cyan' }
+            Write-Host ("Предварительно: {0} ячеек; старых без пары {1}; непустых к замене {2}" -f $Item.planned_cells,$Item.old_unmatched_fields,$Item.changed_nonempty_fields) -ForegroundColor $Color
+        }
+        catch { Write-Host $Text -ForegroundColor Yellow }
+        return
+    }
+    if ($Text -like 'IO_ISSUE:*') {
+        try {
+            $Item = ($Text -replace '^IO_ISSUE:\s*', '') | ConvertFrom-Json
+            Write-Host ("  - " + $Item.message) -ForegroundColor Yellow
+        }
+        catch { Write-Host $Text -ForegroundColor Yellow }
+        return
+    }
+
+    if ($Text.StartsWith('STRUCTURE_PASS')) {
+        Write-Host $Text -ForegroundColor Green
+        return
+    }
+    if ($Text.StartsWith('Структура:') -or $Text.StartsWith('Предварительно:') -or $Text.StartsWith('DRY-RUN:')) {
+        Write-Host $Text -ForegroundColor Cyan
+        return
+    }
     if ($Text.StartsWith('Резервная копия:')) {
         Write-Host $Text -ForegroundColor Cyan
         return
@@ -630,7 +670,7 @@ try {
             -File `
             -Filter '*.ods' |
             Where-Object {
-                $_.Name -notlike '*.backup_before_fill*.ods'
+                $_.Name -notlike '*.backup_before_fill*.ods' -and $_.Name -notlike '.zapolnyator_*.ods'
             } |
             Sort-Object -Property Name
     )
@@ -676,6 +716,10 @@ try {
         '--structured-output'
     )
 
+    if ($DryRun) { $PythonArguments += '--dry-run' }
+    if ($OverwriteMatched) { $PythonArguments += '--overwrite-matched' }
+    if ($LegacySignals) { $PythonArguments += '--legacy-signals' }
+
     $Output = @()
 
     if ([System.IO.Path]::GetFileNameWithoutExtension($PythonCmd) -ieq 'py') {
@@ -698,10 +742,12 @@ try {
         )
     }
 
-    Write-Info (
-        "Готово. Проверьте ODS и резервную копию " +
-        "*.backup_before_fill*.ods"
-    )
+    if ($DryRun) {
+        Write-Info "Проверка завершена. Запись не выполнялась."
+    }
+    else {
+        Write-Info "Проверьте итог заполнения и резервную копию, если она создана."
+    }
 }
 catch {
     $ScriptExitCode = 1

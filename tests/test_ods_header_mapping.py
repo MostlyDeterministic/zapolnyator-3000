@@ -176,7 +176,7 @@ class HeaderBasedMappingTest(unittest.TestCase):
         for name, cols in (('legacy', LEGACY), ('modern', MODERN), ('shifted', SHIFTED)):
             with self.subTest(template=name):
                 make_ods(self.ods, cols)
-                stats = z.fill_ods(self.ods)
+                stats = z.fill_ods(self.ods, legacy=True)
                 self.assertEqual(stats['rows_filled'], 1)
                 self.assertEqual(stats['rows_skipped_diag'], 1)
                 self.assertEqual(stats['duplicate_keys'], 1)
@@ -198,7 +198,7 @@ class HeaderBasedMappingTest(unittest.TestCase):
         make_ods(self.ods, MODERN, missing='%XT%')
         before = self.ods.read_bytes()
         with self.assertRaisesRegex(RuntimeError, '%XT%'):
-            z.fill_ods(self.ods)
+            z.fill_ods(self.ods, legacy=True)
         self.assertEqual(before,self.ods.read_bytes())
         self.assertFalse((self.directory/'SYNTHETIC.backup_before_fill.ods').exists())
 
@@ -206,7 +206,7 @@ class HeaderBasedMappingTest(unittest.TestCase):
         make_ods(self.ods, MODERN, duplicate=True)
         before = self.ods.read_bytes()
         with self.assertRaisesRegex(RuntimeError, '%ID%'):
-            z.fill_ods(self.ods)
+            z.fill_ods(self.ods, legacy=True)
         self.assertEqual(before,self.ods.read_bytes())
         self.assertFalse((self.directory/'SYNTHETIC.backup_before_fill.ods').exists())
 
@@ -218,7 +218,7 @@ class HeaderBasedMappingTest(unittest.TestCase):
         # Принудительно одинаковая секунда для двух последовательных запусков.
         with patch.object(z, 'datetime') as mock_datetime:
             mock_datetime.now.return_value.strftime.return_value = '2026-11-11_16-05-30'
-            stats1 = z.fill_ods(self.ods)
+            stats1 = z.fill_ods(self.ods, legacy=True)
             backups1 = set(self.directory.glob('SYNTHETIC.backup_before_fill_*.ods'))
             self.assertEqual(len(backups1), 1)
             first_backup = next(iter(backups1))
@@ -227,7 +227,7 @@ class HeaderBasedMappingTest(unittest.TestCase):
             first_backup_bytes = first_backup.read_bytes()
             after_first_run = self.ods.read_bytes()
 
-            stats2 = z.fill_ods(self.ods)
+            stats2 = z.fill_ods(self.ods, legacy=True)
             backups2 = set(self.directory.glob('SYNTHETIC.backup_before_fill_*.ods'))
         self.assertEqual(len(backups2), 2)
         second_backup = next(iter(backups2 - backups1))
@@ -236,7 +236,7 @@ class HeaderBasedMappingTest(unittest.TestCase):
         self.assertEqual(first_backup.read_bytes(), first_backup_bytes)
         self.assertNotEqual(first_backup, second_backup)
 
-        stats3 = z.fill_ods(self.ods, create_backup=False)
+        stats3 = z.fill_ods(self.ods, create_backup=False, legacy=True)
         backups3 = set(self.directory.glob('SYNTHETIC.backup_before_fill_*.ods'))
         self.assertEqual(backups2, backups3)
         self.assertEqual(stats3.get('backup_created', 0), 0)

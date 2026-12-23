@@ -465,6 +465,7 @@ class XlsxChannel:
     identifier: str
     caption: str
     terminal: str
+    raw_slot: str = ""
 
 
 @dataclass
@@ -823,7 +824,7 @@ def diagnose_channels(records, tables, inventory, ods_modules, signal_keys, inde
     return issues, len(blocked), rs_valid
 
 
-def build_xlsx_index(base_dir: Path, channel_records: Optional[List[XlsxChannel]] = None) -> Tuple[
+def build_xlsx_index(base_dir: Path, channel_records: Optional[List[XlsxChannel]] = None, *, include_incomplete_rs=False) -> Tuple[
     Dict[Tuple[str, str, str, str, str], Tuple[str, str, str]],
     Dict[str, int],
     Set[Tuple[str, str, str]],
@@ -880,13 +881,13 @@ def build_xlsx_index(base_dir: Path, channel_records: Optional[List[XlsxChannel]
 
             key = ((file_key, basket, module_slot, channel_num, signal_kind)
                    if basket and module_slot and channel_num and signal_kind else None)
-            if channel_records is not None and basket and module_slot and val_h and val_e and signal_kind != "DIAG":
+            if channel_records is not None and ((basket and module_slot and val_h and val_e and signal_kind != "DIAG") or (include_incomplete_rs and signal_kind == "RS")):
                 channel_records.append(XlsxChannel(
                     xlsx_path.relative_to(base_dir).as_posix(), file_key, display_cabinet_name(xlsx_path.name),
                     basket, module_slot, row_number, val_e,
                     row[7] if isinstance(row[7], str) else val_h, signal_kind or
                     ("DM" if normalize_similar_letters(val_e).startswith("DM") else "не определён"),
-                    key, key is not None and key not in index, val_c, val_d, val_m,
+                    key, key is not None and key not in index, val_c, val_d, val_m, val_g,
                 ))
             if key is None:
                 continue
@@ -1006,7 +1007,7 @@ def create_timestamped_backup(ods_path: Path) -> Path:
     raise RuntimeError("Не удалось подобрать уникальное имя резервной копии ODS")
 
 
-def fill_ods(ods_path: Path, create_backup: bool = True, *,
+def _fill_legacy(ods_path: Path, create_backup: bool = True, *,
              on_backup_created: Optional[Callable[[Path], None]] = None) -> Dict[str, object]:
     if not ods_path.exists():
         raise FileNotFoundError(f"ODS файл не найден: {ods_path}")
@@ -1151,6 +1152,23 @@ def fill_ods(ods_path: Path, create_backup: bool = True, *,
     return stats
 
 
+def fill_ods(ods_path: Path, create_backup: bool = True, *,
+             on_backup_created=None, dry_run=False, overwrite_matched=False,
+             legacy=False, on_preview=None):
+    """По умолчанию оба листа проходят единый read-only gate."""
+    if legacy:
+        if dry_run or overwrite_matched:
+            raise RuntimeError("Legacy несовместим с dry-run и overwrite-matched")
+        return _fill_legacy(ods_path, create_backup, on_backup_created=on_backup_created)
+    if not create_backup and not dry_run:
+        raise RuntimeError("Строгий режим требует резервную копию; --no-backup только для legacy")
+    import sys
+    from io_fill import fill_strict
+    return fill_strict(sys.modules[__name__], ods_path, dry_run=dry_run,
+                       overwrite_matched=overwrite_matched,
+                       on_backup_created=on_backup_created, on_preview=on_preview)
+
+
 def print_missing_modules(stats: Dict[str, object], structured_output: bool = False) -> None:
     missing_modules = stats.get("missing_modules", [])
     cabinet_display_names = stats.get("cabinet_display_names", {})
@@ -1278,28 +1296,44 @@ def print_channel_details(stats, structured_output=False):
 
 
 def main() -> int:
-    parser = argparse.ArgumentParser(description="Заполнение листа 'Сигналы' в ODS по XLSX-файлам с листом 'Печать'.")
+    parser = argparse.ArgumentParser(description="Проверка структуры и заполнение листов «Сигналы» и «Сети» в ODS по XLSX ТБ.")
     parser.add_argument("ods_path", help="Путь к ODS-файлу")
-    parser.add_argument("--no-backup", action="store_true", help="Не создавать резервную копию")
+    parser.add_argument("--no-backup", action="store_true", help="Не создавать резервную копию (только legacy)")
     parser.add_argument(
         "--structured-output",
         action="store_true",
         help="Выводить служебные маркеры для PowerShell-оболочки",
     )
+    parser.add_argument("--dry-run", action="store_true", help="Проверка и preview без записи")
+    parser.add_argument("--overwrite-matched", action="store_true", help="Разрешить замену явно совпавших непустых полей")
+    parser.add_argument("--legacy-signals", action="store_true", help="Прежний режим только «Сигналы», БЕЗ gate и «Сети»")
     args = parser.parse_args()
 
     ods_path = Path(args.ods_path).resolve()
 
+    from io_fill import print_preview
+    if args.legacy_signals:
+        print("[ПРЕДУПРЕЖДЕНИЕ] LEGACY: без проверки структуры; только «Сигналы», старый контракт.")
     try:
         stats = fill_ods(
             ods_path, create_backup=not args.no_backup,
             on_backup_created=lambda path: print(f"Резервная копия: {path}", flush=True),
+            dry_run=args.dry_run, overwrite_matched=args.overwrite_matched,
+            legacy=args.legacy_signals,
+            on_preview=None if args.legacy_signals else lambda stats: print_preview(stats,args.structured_output),
         )
     except Exception as exc:
-        eprint(f"[ОШИБКА] {exc}")
+        eprint(f"[ОШИБКА] HOLD: {exc}")
+        if not args.legacy_signals:
+            eprint("Запись не выполнена. Проверьте Шкафы → Корзины → Модули → Сигналы → Сети и комплект ТБ; перегенерируйте только нужные листы в Calc после резервирования.")
         return 1
 
-    print("Готово.")
+    if args.dry_run:
+        print("DRY-RUN: запись и резервирование не выполнялись.")
+    elif not args.legacy_signals and not stats["saved"]:
+        print("Изменений нет: ODS оставлен без записи и новой резервной копии.")
+    else:
+        print("Готово.")
     print(f"ODS: {ods_path}")
     print_missing_modules(stats, structured_output=args.structured_output)
     print_duplicate_details(stats, structured_output=args.structured_output)
@@ -1308,7 +1342,10 @@ def main() -> int:
     print(f"Модулей в ODS: {stats.get('ods_modules_total', 0)}")
     if stats['physical_modules_total'] is not None:
         print(f"Физических модулей по листу «Модули»: {stats['physical_modules_total']}")
-    print(f"Заполнено строк: {stats.get('rows_filled', 0)}")
+    print(f"Заполнено строк: {stats.get('rows_filled', 0)}" if args.legacy_signals else
+          f"Сигналы, совпало строк: {stats.get('rows_filled', 0)}; изменено: {stats.get('rows_changed', 0) if stats.get('saved') else 0}")
+    if not args.legacy_signals:
+        print(f"Сети, совпало портов: {stats['net_rows_matched']}; заполнено/изменено: {stats.get('net_rows_filled', 0)}")
     print(f"Не найдено совпадений: {stats.get('rows_not_found', 0)}")
     print(f"Пропущено: idDiag — {stats.get('rows_skipped_diag', 0)}, "
           f"без типа — {stats.get('rows_skipped_no_type', 0)}, "

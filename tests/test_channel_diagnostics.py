@@ -150,7 +150,7 @@ class ChannelDiagnosticsTest(unittest.TestCase):
         make_xlsx(self.xlsx, records)
         before_ods = self.ods.read_bytes()
         before_xlsx = self.xlsx.read_bytes()
-        stats = z.fill_ods(self.ods)
+        stats = z.fill_ods(self.ods, legacy=True)
         self.assertEqual(self.xlsx.read_bytes(), before_xlsx)
         self.assertEqual(Path(stats["backup_path"]).read_bytes(), before_ods)
         return stats
@@ -233,7 +233,7 @@ class ChannelDiagnosticsTest(unittest.TestCase):
         (self.root / "b").mkdir()
         make_xlsx(self.root / "b" / self.xlsx.name, [(270, 11, "DI", " IN19 ", "BAD")])
         make_xlsx(self.root / "a" / self.xlsx.name, [(271, 11, "DI", "IN19", "BAD")])
-        stats = z.fill_ods(self.ods, create_backup=False)
+        stats = z.fill_ods(self.ods, create_backup=False, legacy=True)
         issues = stats["channel_issues"]
         self.assertEqual([x["file"].split("/")[0] for x in issues], ["a", "b"])
         self.assertEqual([x["row"] for x in issues], [271, 270])
@@ -285,7 +285,7 @@ class ChannelDiagnosticsTest(unittest.TestCase):
                              (270, 11, "DM", "IN112", "BAD"),
                              (6, 11, "DI", "IN1", "FIRST"),
                              (7, 11, "DI", "IN1", "DUP")])
-        proc = subprocess.run([sys.executable, str(Path(z.__file__)), str(self.ods),
+        proc = subprocess.run([sys.executable, str(Path(z.__file__)), str(self.ods), "--legacy-signals",
                                "--structured-output", "--no-backup"],
                               capture_output=True, text=True, encoding="utf-8")
         self.assertEqual(proc.returncode, 0, proc.stderr)
@@ -317,10 +317,12 @@ class ChannelDiagnosticsTest(unittest.TestCase):
         make_fixture(self.ods)
         make_xlsx(self.xlsx, [(270, 11, "DM", "IN112", "BAD")])
         original = self.ods.read_bytes()
-        proc = subprocess.run([sys.executable, str(Path(z.__file__)), str(self.ods)],
+        proc = subprocess.run([sys.executable, str(Path(z.__file__)), str(self.ods), "--legacy-signals"],
                               capture_output=True, text=True, encoding="utf-8")
         self.assertEqual(proc.returncode, 0, proc.stderr)
         lines = proc.stdout.splitlines()
+        self.assertIn("LEGACY", lines[0])
+        lines=lines[1:]
         self.assertTrue(lines[0].startswith("Резервная копия: "))
         self.assertEqual(lines[1], "Готово.")
         self.assertEqual(Path(lines[0].split(": ", 1)[1]).read_bytes(), original)
